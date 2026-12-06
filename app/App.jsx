@@ -1,13 +1,18 @@
 import {useEffect, useRef, useState} from "react";
 import * as d3 from "d3";
-import {data} from "./data.js";
+import {alphabet} from "../src/alphabet.js";
 import CodeMirror from "@uiw/react-codemirror";
 import {javascript} from "@codemirror/lang-javascript";
 import {Play} from "lucide-react";
-import "./App.css";
 import {drawSVG} from "./renderers/svg.js";
 import {drawWebGL} from "./renderers/webgl.js";
-import {preprocessSpec} from "./utils/preprocess.js";
+import {glyphs as computeGlyphs} from "../src/index.js";
+
+const positioningOptions = [
+  {name: "Solver", value: "solver"},
+  {name: "Solver (warm start)", value: "solver-warm"},
+  {name: "Greedy (original)", value: "greedy"},
+];
 
 const curveOptions = [
   {name: "Linear", value: "curveLinear"},
@@ -26,12 +31,13 @@ const curveOptions = [
 function App() {
   const [seed, setSeed] = useState(0);
   const [seedInput, setSeedInput] = useState("0");
-  const [selectedChar, setSelectedChar] = useState(data[0].name);
+  const [selectedChar, setSelectedChar] = useState(alphabet[0].name);
   const [selectedCurve, setSelectedCurve] = useState("curveCardinal");
   const [showDebug, setShowDebug] = useState(false);
   const [renderer, setRenderer] = useState("SVG");
+  const [positioning, setPositioning] = useState("solver");
   const [animate, setAnimate] = useState(true);
-  const initialItem = data.find((d) => d.name === selectedChar);
+  const initialItem = alphabet.find((d) => d.name === selectedChar);
 
   const initialCode = JSON.stringify(initialItem, null, 2);
 
@@ -65,24 +71,36 @@ function App() {
     const curveType = d3[selectedCurve];
 
     const count = 20;
-    const processedSpec = preprocessSpec(currentSpec);
     let destroy;
 
+    // All computation happens here, in the library. The renderers only draw.
+    let results;
+    try {
+      results = computeGlyphs(currentSpec, count, {random, placer: positioning, debug: showDebug});
+    } catch (err) {
+      console.error("Failed to compute glyphs:", err);
+      setError(err.message);
+      return;
+    }
+    // Clear a previous compute failure, otherwise the banner outlives the error that
+    // caused it (e.g. after switching to a placer that works).
+    setError(null);
+
     if (renderer === "WebGL") {
-      destroy = drawWebGL(parent, {random, spec: processedSpec, count, animate});
+      destroy = drawWebGL(parent, {glyphs: results, animate});
     } else if (renderer === "SVG") {
-      for (let j = 0; j < count; j++) {
+      for (const result of results) {
         const node = document.createElement("div");
         parent.appendChild(node);
-        drawSVG(node, {random, spec: processedSpec, curveType, showDebug});
+        drawSVG(node, {glyph: result, curveType, showDebug});
       }
     }
 
     return () => destroy?.();
-  }, [currentSpec, selectedCurve, showDebug, renderer, seed, animate]);
+  }, [currentSpec, selectedCurve, showDebug, renderer, seed, animate, positioning]);
 
   useEffect(() => {
-    const item = data.find((d) => d.name === selectedChar);
+    const item = alphabet.find((d) => d.name === selectedChar);
     if (item) {
       const newCode = JSON.stringify(item, null, 2);
       setCode(newCode);
@@ -141,9 +159,26 @@ function App() {
             onChange={(e) => setSelectedChar(e.target.value)}
             className="px-2.5 py-1.5 bg-[#1a1a1a] text-[#e5e5e5] border border-[#333] rounded text-sm cursor-pointer"
           >
-            {data.map((d) => (
+            {alphabet.map((d) => (
               <option key={d.name} value={d.name}>
                 {d.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="positioning-select" className="mr-2.5 text-[#e5e5e5]">
+            Positioning:
+          </label>
+          <select
+            id="positioning-select"
+            value={positioning}
+            onChange={(e) => setPositioning(e.target.value)}
+            className="px-2.5 py-1.5 bg-[#1a1a1a] text-[#e5e5e5] border border-[#333] rounded text-sm cursor-pointer"
+          >
+            {positioningOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.name}
               </option>
             ))}
           </select>
