@@ -1,50 +1,33 @@
-import * as d3 from "d3";
 import * as webgl from "../utils/webgl.js";
-import {pointsByConstraints} from "../utils/positioning.js";
 
-function drawWebGL(node, {random, spec, count, animate = true} = {}) {
+// Draws pre-computed glyphs in a grid. Placement and normalization happen in the
+// library; this only lays the glyphs out and builds stroke meshes.
+function drawWebGL(node, {glyphs = [], animate = true} = {}) {
   const {contextGL, Matrix, M, Shader, drawMesh, V, setUniform} = webgl;
-  const fonts = d3.range(count).map(() => {
-    const pointById = pointsByConstraints(spec, {random});
-    const points = Array.from(pointById.values());
-    const X = points.map(([x, y]) => x);
-    const Y = points.map(([x, y]) => y);
-    const scaleX = d3.scaleLinear(d3.extent(X), [0, 1]);
-    const scaleY = d3.scaleLinear(d3.extent(Y), [0, 1]);
-    return {
-      name: spec.name,
-      paths: spec.links.map((path) =>
-        path.split(",").map((id) => {
-          const [x, y] = pointById.get(id);
-          return [scaleX(x), scaleY(y)];
-        })
-      ),
-    };
-  });
 
   const matrix = new Matrix();
   const myPaths = [];
   const cols = 5;
   const cw = 0.14;
   const ch = 0.16;
+  const cell = 0.1; // the box one glyph occupies; normalized coords are at most 1 wide
   const totalW = cols * cw;
-  const totalH = Math.ceil(fonts.length / cols) * ch;
+  const totalH = Math.ceil(glyphs.length / cols) * ch;
   const startX = -totalW / 2 + 0.02;
   const startY = -totalH / 2 + 0.125;
-  for (let n = 0; n < fonts.length; n++) {
-    let x = startX + (n % cols) * cw;
-    let row = (n / cols) >> 0;
-    let maxRow = Math.ceil(fonts.length / cols) - 1;
-    let y = startY + (maxRow - row) * ch;
-    let paths = fonts[n].paths;
-    for (let i = 0; i < paths.length; i++) {
-      let myPath = [];
-      let path = paths[i];
-      for (let j = 0; j < path.length; j++) {
-        let p = path[j];
-        myPath.push([x + (p[0] * 200) / 2000, y - (p[1] * 200) / 2000, 0]);
-      }
-      myPaths.push(myPath);
+  const maxRow = Math.ceil(glyphs.length / cols) - 1;
+
+  for (let n = 0; n < glyphs.length; n++) {
+    const {paths, width: gw, height: gh} = glyphs[n];
+    const x = startX + (n % cols) * cw;
+    const row = (n / cols) >> 0;
+    const y = startY + (maxRow - row) * ch;
+    // Centre within the cell, one scale for both axes so proportions survive.
+    const ox = (1 - gw) / 2;
+    const oy = (1 - gh) / 2;
+    for (const path of paths) {
+      // WebGL y grows upward while glyph y grows downward, hence the subtraction.
+      myPaths.push(path.map(([px, py]) => [x + (ox + px) * cell, y - (oy + py) * cell, 0]));
     }
   }
 

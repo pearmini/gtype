@@ -1,12 +1,18 @@
-import * as d3 from "d3";
-import {parseConstraint} from "./constraints.js";
-import {toLeft, randomPointInPolygon} from "./geometry.js";
+import {parseConstraint} from "../spec/constraints.js";
+import {toLeft, randomPointInPolygon} from "../geometry.js";
 
 function pointsByConstraints(spec, {debug = false, random} = {}) {
   const positionConstraints = spec.constraints.position || [];
   const sideConstraints = spec.constraints.side || [];
 
-  const constraints = d3.sort(positionConstraints, (d) => parseConstraint(d)[0]);
+  // Equivalent to d3.sort(positionConstraints, (d) => parseConstraint(d)[0]):
+  // ascending by source id, stable. Kept dependency-free so this stays a library module.
+  const bySource = (a, b) => {
+    const x = parseConstraint(a)[0];
+    const y = parseConstraint(b)[0];
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
+  const constraints = [...positionConstraints].sort(bySource);
   const constraintsById = new Map();
 
   for (const c of constraints) {
