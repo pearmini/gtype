@@ -1,34 +1,23 @@
-// Constraint parsing and reachability.
+// Constraint parsing, transitive closure and transitive reduction.
 //
-// Two operations are built on one graph walk:
-//   inferConstraints   - transitive CLOSURE, used to preprocess a spec for solving
-//   simplifyConstraints - transitive REDUCTION, used to emit a spec a person can read
-// They are inverses, and both need the same reachability information.
+// Two operations are built on one graph:
+//   inferConstraints    - CLOSURE, used to preprocess a spec for solving
+//   simplifyConstraints - REDUCTION, used to emit a spec a person can read
+// They are inverses.
+//
+// Both are polynomial. An earlier version enumerated every simple path between every
+// pair of nodes, which is exponential in the number of points: on an all-pairs input
+// (which is exactly what the line-font converter produces) it cost 7ms at 16 points,
+// 113ms at 20, and 446ms at 22 -- roughly 4x per two points, so a 26-point glyph would
+// hang. Closure needs only first-discovery order, and redundancy needs only a
+// reachability test, so neither requires path enumeration.
 
 function parseConstraint(c) {
   const [s, v, t] = c;
   return [s, v, t];
 }
 
-function Node(id) {
-  this.id = id;
-  this.children = [];
-}
-
-// Depth-first walk, calling fn on the start node and everything reachable from it.
-//
-// `path` holds the nodes on the CURRENT branch, not every node seen, so multiple
-// derivation paths to the same node are still each reported -- that multiplicity is what
-// redundancy detection counts. It only stops a branch from re-entering a node already on
-// it, which is what a contradictory spec (a>b together with b>a) would otherwise do
-// forever. For an acyclic graph no node can repeat on a path, so this changes nothing.
-function traverse(node, fn, path = new Set()) {
-  if (path.has(node.id)) return;
-  fn(node);
-  path.add(node.id);
-  for (const child of node.children) traverse(child, fn, path);
-  path.delete(node.id);
-}
+const OPERATORS = [">", "v"];
 
 // Split by operator using the parsed operator position rather than a substring test, so
 // a node id that happens to be "v" cannot be mistaken for the vertical operator.
@@ -36,67 +25,139 @@ function byOperator(constraints, operator) {
   return [...constraints].filter((c) => parseConstraint(c)[1] === operator);
 }
 
-// Everything reachable within one axis, plus how many distinct paths re-derive each of
-// the constraints that was given explicitly.
-function reachability(constraints, operator) {
-  const nodeById = new Map();
-  const original = new Set(constraints);
-  const derived = new Set(constraints);
-  const countBySource = new Map();
+// Adjacency for one axis.
+//
+// `order` lists nodes as they are first seen -- source then target, constraint by
+// constraint -- because the closure is emitted in that order and callers downstream are
+// sensitive to it (the greedy placer walks its constraint map in insertion order, so a
+// different order means different variants for the same seed).
+function buildGraph(constraints) {
+  const successors = new Map();
+  const order = [];
 
-  for (const c of original) {
+  const ensure = (id) => {
+    if (successors.has(id)) return;
+    successors.set(id, []);
+    order.push(id);
+  };
+
+  // A Set, so a constraint repeated in the input does not create a parallel edge --
+  // which the redundancy test below relies on.
+  for (const c of new Set(constraints)) {
     const [s, , t] = parseConstraint(c);
-    if (!nodeById.has(s)) nodeById.set(s, new Node(s));
-    if (!nodeById.has(t)) nodeById.set(t, new Node(t));
-    nodeById.get(s).children.push(nodeById.get(t));
+    ensure(s);
+    ensure(t);
+    successors.get(s).push(t);
   }
 
-  for (const node of nodeById.values()) {
-    const sourceId = node.id;
-    traverse(node, (child) => {
-      const targetId = child.id;
-      if (targetId === sourceId) return;
-      const c = `${sourceId}${operator}${targetId}`;
-      derived.add(c);
-      if (original.has(c)) countBySource.set(c, (countBySource.get(c) ?? 0) + 1);
-    });
-  }
-
-  return {derived, original, countBySource};
+  return {successors, order};
 }
 
-// A constraint is redundant when more than one path derives it: it is already implied by
-// the others and can be dropped without changing the feasible region.
-function redundantConstraints(constraints) {
-  const redundant = new Set();
-  for (const operator of [">", "v"]) {
-    const {countBySource} = reachability(byOperator(constraints, operator), operator);
-    for (const [c, count] of countBySource) {
-      if (count > 1) redundant.add(c);
+// Nodes reachable from `start`, in depth-first pre-order, each listed once.
+//
+// `start` itself comes first. The visited set both keeps this linear and makes a
+// contradictory spec (a>b together with b>a) terminate instead of recursing forever.
+function reachableFrom(start, successors) {
+  const visited = new Set();
+  const discovered = [];
+  const stack = [start];
+
+  // Iterative so that a long chain cannot overflow the stack.
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (visited.has(id)) continue;
+    visited.add(id);
+    discovered.push(id);
+
+    const next = successors.get(id) ?? [];
+    // Reversed, so the first successor is popped first and the walk matches recursive
+    // depth-first pre-order.
+    for (let i = next.length - 1; i >= 0; i--) {
+      if (!visited.has(next[i])) stack.push(next[i]);
     }
   }
+
+  return discovered;
+}
+
+// Is `t` reachable from `s` WITHOUT the direct edge s->t?
+//
+// That is the standard test for an edge being implied by the others, and it replaces
+// counting paths: an edge is implied exactly when some other route already forces it.
+function impliedWithoutDirectEdge(s, t, successors) {
+  const visited = new Set([s]);
+  const stack = [];
+
+  for (const next of successors.get(s) ?? []) {
+    // Skip the direct edge itself. There are no parallel edges, so this skips exactly one.
+    if (next === t) continue;
+    stack.push(next);
+  }
+
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (id === t) return true;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    for (const next of successors.get(id) ?? []) stack.push(next);
+  }
+
+  return false;
+}
+
+// Transitive closure of one axis, as a Set: the originals in their given order, then
+// every derived pair in discovery order.
+function closeAxis(constraints, operator) {
+  const {successors, order} = buildGraph(constraints);
+  const derived = new Set(constraints);
+
+  for (const start of order) {
+    for (const id of reachableFrom(start, successors)) {
+      if (id === start) continue;
+      derived.add(`${start}${operator}${id}`);
+    }
+  }
+
+  return derived;
+}
+
+// The constraints that are already implied by the others, and so can be dropped without
+// changing the feasible region.
+function redundantConstraints(constraints) {
+  const redundant = new Set();
+
+  for (const operator of OPERATORS) {
+    const axis = byOperator(constraints, operator);
+    const {successors} = buildGraph(axis);
+    for (const c of axis) {
+      const [s, , t] = parseConstraint(c);
+      if (impliedWithoutDirectEdge(s, t, successors)) redundant.add(c);
+    }
+  }
+
   return redundant;
+}
+
+function warnUnknownOperators(constraints) {
+  for (const c of constraints) {
+    const operator = parseConstraint(c)[1];
+    if (!OPERATORS.includes(operator)) {
+      console.warn(`Ignoring constraint "${c}": "${operator}" is not a known operator (expected ">" or "v").`);
+    }
+  }
 }
 
 // Transitive closure, warning about constraints that were already implied.
 function inferConstraints(constraints) {
-  // byOperator only recognizes ">" and "v", so anything else would vanish here. A typo
+  // byOperator recognizes only ">" and "v", so anything else would vanish here. A typo
   // should be visible rather than silently reducing the glyph's constraints.
-  for (const c of constraints) {
-    const operator = parseConstraint(c)[1];
-    if (operator !== ">" && operator !== "v") {
-      console.warn(`Ignoring constraint "${c}": "${operator}" is not a known operator (expected ">" or "v").`);
-    }
+  warnUnknownOperators(constraints);
+
+  for (const c of redundantConstraints(constraints)) {
+    console.warn(`${c} is redundant.`);
   }
 
-  const expand = (operator) => {
-    const {derived, countBySource} = reachability(byOperator(constraints, operator), operator);
-    for (const [c, count] of countBySource) {
-      if (count > 1) console.warn(`${c} is redundant.`);
-    }
-    return derived;
-  };
-  return [...expand(">"), ...expand("v")];
+  return [...closeAxis(byOperator(constraints, ">"), ">"), ...closeAxis(byOperator(constraints, "v"), "v")];
 }
 
 // Transitive reduction: the smallest set with the same closure.
@@ -105,12 +166,4 @@ function simplifyConstraints(constraints) {
   return [...constraints].filter((c) => !redundant.has(c));
 }
 
-export {
-  parseConstraint,
-  Node,
-  traverse,
-  reachability,
-  inferConstraints,
-  simplifyConstraints,
-  redundantConstraints,
-};
+export {parseConstraint, inferConstraints, simplifyConstraints, redundantConstraints};
