@@ -52,17 +52,12 @@ export const alphabet = [
   {
     name: "F",
     nodes: ["a", "b", "c", "d", "e"],
-    // F is E without the bottom arm, so `f` does not belong in these links either --
-    // every constraint mentioning it is gone.
-    //
-    // Note this is not only E minus `f`: E's "c>d" is "d>c" here, which reverses c and d
-    // on the x axis. E's stem comes out symmetric (c=0.00, b=d=0.33) while F's is a
-    // monotone staircase (d=0.00, c=0.25, b=0.50), i.e. a leaning diagonal rather than an
-    // upright stem. It also makes "d>e" redundant, which is where F's warning comes from.
-    // Left as authored; flip it to "c>d" to mirror E.
+    // F is E without the bottom arm: node `f` and every constraint mentioning it are
+    // gone, and "c>d" matches E so the stem stays upright and symmetric rather than
+    // leaning into a diagonal.
     links: ["a,b,c,d", "c,e"],
     constraints: {
-      position: ["bvc", "cvd", "ave", "c>b", "d>c", "e>a", "d>e", "b>e", "bve", "evd"],
+      position: ["bvc", "cvd", "ave", "c>b", "c>d", "e>a", "d>e", "b>e", "bve", "evd"],
       side: ["b>c,a"],
     },
   },
