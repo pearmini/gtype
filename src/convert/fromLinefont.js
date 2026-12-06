@@ -19,8 +19,19 @@
 import {simplifyConstraints} from "../spec/constraints.js";
 
 const FIRST_ID = 97; // "a"
+const MAX_NODES = 26;
 
+// Node ids are SINGLE characters because that is what the constraint format allows:
+// parseConstraint reads "a>b" positionally as [c[0], c[1], c[2]]. A multi-character id
+// would be silently mangled in every constraint mentioning it, so a glyph with more than
+// 26 distinct points has to fail loudly instead.
 function idFor(index) {
+  if (index >= MAX_NODES) {
+    throw new Error(
+      `A glyph can have at most ${MAX_NODES} distinct points: the constraint format uses ` +
+        `single-character node ids. Got point ${index + 1}.`
+    );
+  }
   return String.fromCharCode(FIRST_ID + index);
 }
 

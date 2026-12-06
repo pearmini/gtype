@@ -82,6 +82,9 @@ function App() {
       setError(err.message);
       return;
     }
+    // Clear a previous compute failure, otherwise the banner outlives the error that
+    // caused it (e.g. after switching to a placer that works).
+    setError(null);
 
     if (renderer === "WebGL") {
       destroy = drawWebGL(parent, {glyphs: results, animate});

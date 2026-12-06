@@ -80,6 +80,15 @@ function redundantConstraints(constraints) {
 
 // Transitive closure, warning about constraints that were already implied.
 function inferConstraints(constraints) {
+  // byOperator only recognizes ">" and "v", so anything else would vanish here. A typo
+  // should be visible rather than silently reducing the glyph's constraints.
+  for (const c of constraints) {
+    const operator = parseConstraint(c)[1];
+    if (operator !== ">" && operator !== "v") {
+      console.warn(`Ignoring constraint "${c}": "${operator}" is not a known operator (expected ">" or "v").`);
+    }
+  }
+
   const expand = (operator) => {
     const {derived, countBySource} = reachability(byOperator(constraints, operator), operator);
     for (const [c, count] of countBySource) {

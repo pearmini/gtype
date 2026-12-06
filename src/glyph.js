@@ -22,20 +22,28 @@ function resolvePaths(links, points, name) {
   const missing = new Set();
 
   for (const link of links) {
-    const path = [];
+    let run = [];
     for (const id of link.split(",")) {
       const point = points.get(id);
       // A node referenced by a link but never placed would otherwise reach the renderer
-      // as `undefined` and become NaN geometry, which draws as silently missing strokes.
-      if (point === undefined) missing.add(id);
-      else path.push(point);
+      // as `undefined` and become NaN geometry. Break the polyline at the gap instead of
+      // closing over it: splicing the point out would draw a stroke between two points
+      // the spec never connected.
+      if (point === undefined) {
+        missing.add(id);
+        if (run.length > 1) paths.push(run);
+        run = [];
+        continue;
+      }
+      run.push(point);
     }
-    if (path.length > 0) paths.push(path);
+    if (run.length > 1) paths.push(run);
   }
 
   if (missing.size > 0) {
     console.warn(
-      `glyph ${name ?? "(unnamed)"}: ${[...missing].join(", ")} referenced by links but not placed; dropped from paths.`
+      `glyph ${name ?? "(unnamed)"}: ${[...missing].join(", ")} referenced by links but not placed; ` +
+        `those links were split at the gap, not joined across it.`
     );
   }
 
